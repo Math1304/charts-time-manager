@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata: {name: tm-prod, namespace: argocd}
+spec:
+  sourceRepos: ["https://github.com/Math1304/charts-time-manager.git"]
+  destinations:
+    - {server: "https://kubernetes.default.svc", namespace: tm-prod}
+  namespaceResourceWhitelist:
+    - {group: "", kind: Service}
+    - {group: "", kind: ConfigMap}
+    - {group: apps, kind: Deployment}
+    - {group: apps, kind: StatefulSet}
+    - {group: networking.k8s.io, kind: Ingress}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {name: tm-prod, namespace: argocd}
+spec:
+  project: tm-prod
+  source:
+    repoURL: https://github.com/Math1304/charts-time-manager.git
+    targetRevision: main
+    path: chart
+    helm:
+      valueFiles: [values/prod.json]
+  destination: {server: "https://kubernetes.default.svc", namespace: tm-prod}
+  syncPolicy:
+    syncOptions: ["FailOnSharedResource=true"]

@@ -1,0 +1,107 @@
+{{- $ns := .Release.Namespace -}}
+{{- if not (has $ns (list "tm-prod" "tm-dev")) }}{{ fail "Choisir tm-dev ou tm-prod" }}{{ end -}}
+{{- $prod := eq $ns "tm-prod" -}}
+{{- $host := ternary "timemanager5.app" "dev.timemanager5.app" $prod -}}
+{{- $api := ternary "api.timemanager5.app" "api-dev.timemanager5.app" $prod -}}
+{{- $hosts := list $host -}}
+{{- if $prod }}{{ $hosts = append $hosts "www.timemanager5.app" }}{{ end -}}
+{{- if .Values.revision }}
+{{- if not (regexMatch "^[a-f0-9]{40}$" .Values.revision) }}{{ fail "SHA Git incorrect" }}{{ end }}
+{{- range $name := list "frontend" "backend" }}
+{{- $digest := index $.Values $name }}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $digest) }}{{ fail "Digest incorrect" }}{{ end }}
+{{- $back := eq $name "backend" }}
+{{- $port := ternary 8000 80 $back }}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: tm-{{ $name }}}
+spec:
+  selector: {tm-role: {{ $name }}}
+  ports: [{name: http, port: {{ $port }}, targetPort: http}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tm-{{ $name }}}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels: {tm-role: {{ $name }}}
+  template:
+    metadata:
+      labels: {tm-role: {{ $name }}}
+      annotations:
+        tm.revision: {{ $.Values.revision | quote }}
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets: [{name: harbor-pull}]
+      containers:
+        - name: {{ $name }}
+          image: harbor.timemanager5.app/{{ $ns }}/{{ $name }}@{{ $digest }}
+          ports: [{name: http, containerPort: {{ $port }}}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            {{- if $back }}
+            runAsNonRoot: true
+            capabilities: {drop: ["ALL"]}
+            {{- end }}
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {cpu: 300m, memory: 320Mi}
+          readinessProbe:
+            httpGet: {path: /, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /, port: http}
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          {{- if $back }}
+          envFrom:
+            - secretRef: {name: tm-api}
+            - secretRef: {name: tm-integrations, optional: true}
+          env:
+            - {name: POSTGRES_HOST, value: tm-postgres}
+            - {name: POSTGRES_PORT, value: "5432"}
+            - {name: POSTGRES_USER, value: tm_app}
+            - {name: POSTGRES_DB, value: time_manager}
+            - {name: ENVIRONMENT, value: "{{ ternary "production" "development" $prod }}"}
+            - {name: FRONTEND_URL, value: "https://{{ $host }}"}
+            - {name: REDIRECT_URI, value: "https://{{ $host }}/api/auth/callback/microsoft"}
+          {{- end }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tm-web
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: {{ append $hosts $api | toJson }}
+      secretName: {{ $ns }}-tls
+  rules:
+    {{- range $h := $hosts }}
+    - host: {{ $h }}
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend: {service: {name: tm-backend, port: {number: 8000}}}
+          - path: /me
+            pathType: Exact
+            backend: {service: {name: tm-backend, port: {number: 8000}}}
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: tm-frontend, port: {number: 80}}}
+    {{- end }}
+    - host: {{ $api }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: tm-backend, port: {number: 8000}}}
+{{- end }}
