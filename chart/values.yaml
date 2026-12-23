@@ -1,3 +1,18 @@
 revision: ""
 frontend: ""
 backend: ""
+
+# Keep digest values managed exclusively by the application CI.
+appReplicas: 2
+backup:
+  enabled: true
+  schedule: '0 2 * * *'
+  storage: 20Gi
+  retentionDays: 7
+# Existing tm-api, tm-db and harbor-pull remain managed by Vault outside this chart.
+# Enable only after the Vault role can read the integrations path.
+integrationsVault:
+  enabled: false
+  authRef: ''
+  mount: ''
+  path: ''

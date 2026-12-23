@@ -1,0 +1,28 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: time-manager-ops
+spec:
+  groups:
+    - name: time-manager
+      rules:
+        - alert: TimeManagerReplicaShortfall
+          expr: kube_deployment_status_replicas_available{namespace=~"tm-dev|tm-prod",deployment=~"tm-frontend|tm-backend"} < kube_deployment_spec_replicas{namespace=~"tm-dev|tm-prod",deployment=~"tm-frontend|tm-backend"}
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "Time Manager deployment has fewer available pods than requested"}
+        - alert: TimeManagerDeploymentDown
+          expr: kube_deployment_status_replicas_available{namespace=~"tm-dev|tm-prod",deployment=~"tm-frontend|tm-backend"} == 0
+          for: 2m
+          labels: {severity: critical}
+          annotations: {summary: "Time Manager deployment has no available pods"}
+        - alert: TimeManagerPodCrashLoop
+          expr: max_over_time(kube_pod_container_status_waiting_reason{namespace=~"tm-dev|tm-prod",reason="CrashLoopBackOff"}[5m]) > 0
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "Time Manager container is crash looping"}
+        - alert: TimeManagerProdBackupStale
+          expr: (time() - kube_cronjob_status_last_successful_time{namespace="tm-prod",cronjob="tm-postgres-backup"} > 93600) or (kube_cronjob_info{namespace="tm-prod",cronjob="tm-postgres-backup"} unless on(namespace,cronjob) kube_cronjob_status_last_successful_time{namespace="tm-prod",cronjob="tm-postgres-backup"})
+          for: 15m
+          labels: {severity: critical}
+          annotations: {summary: "Production backup overdue or no successful run"}

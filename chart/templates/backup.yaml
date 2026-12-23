@@ -1,0 +1,63 @@
+{{- if and .Values.revision (eq .Release.Namespace "tm-prod") .Values.backup.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tm-postgres-backups
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  storageClassName: local-path
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ .Values.backup.storage | quote }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: tm-postgres-backup
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  timeZone: Europe/Paris
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      template:
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          containers:
+            - name: backup
+              image: postgres:18
+              securityContext:
+                allowPrivilegeEscalation: false
+              resources:
+                requests: {cpu: 100m, memory: 128Mi}
+                limits: {cpu: 500m, memory: 512Mi}
+              env:
+                - {name: PGHOST, value: tm-postgres}
+                - {name: PGDATABASE, value: time_manager}
+                - {name: PGUSER, value: postgres}
+                - name: PGPASSWORD
+                  valueFrom: {secretKeyRef: {name: tm-db, key: POSTGRES_PASSWORD}}
+              command: [sh, -ec]
+              args:
+                - |
+                  umask 077
+                  f="/backups/time_manager-$(date -u +%Y%m%dT%H%M%SZ).dump"
+                  trap 'rm -f "$f.tmp"' EXIT
+                  pg_dump -Fc -f "$f.tmp"
+                  pg_restore --list "$f.tmp" >/dev/null
+                  mv "$f.tmp" "$f"
+                  find /backups -type f -name 'time_manager-*.dump' -mtime +{{ int .Values.backup.retentionDays }} -delete
+              volumeMounts:
+                - {name: backups, mountPath: /backups}
+          volumes:
+            - name: backups
+              persistentVolumeClaim: {claimName: tm-postgres-backups}
+{{- end }}

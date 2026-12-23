@@ -24,7 +24,14 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: {name: tm-{{ $name }}}
 spec:
-  replicas: 1
+  replicas: {{ max 2 (int $.Values.appReplicas) }}
+  minReadySeconds: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   revisionHistoryLimit: 3
   selector:
     matchLabels: {tm-role: {{ $name }}}
@@ -35,6 +42,13 @@ spec:
         tm.revision: {{ $.Values.revision | quote }}
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {tm-role: {{ $name }}}
       imagePullSecrets: [{name: harbor-pull}]
       containers:
         - name: {{ $name }}
@@ -49,13 +63,21 @@ spec:
           resources:
             requests: {cpu: 50m, memory: 96Mi}
             limits: {cpu: 300m, memory: 320Mi}
+          startupProbe:
+            httpGet: {path: /, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+            timeoutSeconds: 2
           readinessProbe:
             httpGet: {path: /, port: http}
             periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
           livenessProbe:
             httpGet: {path: /, port: http}
-            initialDelaySeconds: 30
             periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
           {{- if $back }}
           envFrom:
             - secretRef: {name: tm-api}
@@ -69,6 +91,14 @@ spec:
             - {name: FRONTEND_URL, value: "https://{{ $host }}"}
             - {name: REDIRECT_URI, value: "https://{{ $host }}/api/auth/callback/microsoft"}
           {{- end }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: tm-{{ $name }}}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {tm-role: {{ $name }}}
 {{- end }}
 ---
 apiVersion: networking.k8s.io/v1
