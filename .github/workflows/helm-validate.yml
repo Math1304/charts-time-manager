@@ -1,0 +1,44 @@
+name: Validate Helm charts
+on:
+  pull_request:
+    paths: ['chart/**', '.github/workflows/helm-validate.yml']
+  push:
+    paths: ['chart/**', '.github/workflows/helm-validate.yml']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        environment: [dev, prod]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Lint and render configured environment
+        run: |
+          helm lint chart --namespace tm-${{ matrix.environment }} -f chart/values/${{ matrix.environment }}.json
+          helm template tm-${{ matrix.environment }} chart --namespace tm-${{ matrix.environment }} -f chart/values/${{ matrix.environment }}.json > /tmp/configured.yaml
+      - name: Render populated environment (including optional Vault resources)
+        run: |
+          sha=$(printf 'a%.0s' {1..40})
+          digest=sha256:$(printf 'a%.0s' {1..64})
+          helm template tm-${{ matrix.environment }} chart --namespace tm-${{ matrix.environment }} -f chart/values/${{ matrix.environment }}.json \
+            --set-string revision="$sha",frontend="$digest",backend="$digest" \
+            --set integrationsVault.enabled=true \
+            --set-string integrationsVault.authRef=example,integrationsVault.mount=secret,integrationsVault.path=example > /tmp/populated.yaml
+          python -m pip install pyyaml
+          python - <<'PY'
+          import yaml
+          with open('/tmp/populated.yaml') as f:
+              docs = [x for x in yaml.safe_load_all(f) if x]
+          deps = [x for x in docs if x['kind'] == 'Deployment']
+          assert len(deps) == 2
+          for dep in deps:
+              assert dep['spec']['replicas'] >= 2
+              assert dep['spec']['strategy']['rollingUpdate']['maxUnavailable'] == 0
+          assert len([x for x in docs if x['kind'] == 'PodDisruptionBudget']) == 2
+          assert len([x for x in docs if x['kind'] == 'StatefulSet']) == 1
+          assert any(x['kind'] == 'VaultStaticSecret' for x in docs)
+          assert any(x['kind'] == 'CronJob' for x in docs) == ('${{ matrix.environment }}' == 'prod')
+          PY

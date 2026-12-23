@@ -1,0 +1,19 @@
+{{- if and .Values.revision .Values.integrationsVault.enabled }}
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata:
+  name: vso-tm-integrations
+spec:
+  vaultAuthRef: {{ required "integrationsVault.authRef is required" .Values.integrationsVault.authRef | quote }}
+  mount: {{ required "integrationsVault.mount is required" .Values.integrationsVault.mount | quote }}
+  type: kv-v2
+  path: {{ required "integrationsVault.path is required" .Values.integrationsVault.path | quote }}
+  refreshAfter: 60s
+  hmacSecretData: true
+  destination:
+    name: tm-integrations
+    create: true
+  rolloutRestartTargets:
+    - kind: Deployment
+      name: tm-backend
+{{- end }}

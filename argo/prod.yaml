@@ -11,6 +11,10 @@ spec:
     - {group: apps, kind: Deployment}
     - {group: apps, kind: StatefulSet}
     - {group: networking.k8s.io, kind: Ingress}
+    - {group: policy, kind: PodDisruptionBudget}
+    - {group: secrets.hashicorp.com, kind: VaultStaticSecret}
+    - {group: "", kind: PersistentVolumeClaim}
+    - {group: batch, kind: CronJob}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
